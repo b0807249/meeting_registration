@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>敏捷思維導入教學行政 - 線上報名與儀表板</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap'); /* 數字字體 */
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0f172a; /* 深藍底色 */
+            font-family: 'Noto Sans TC', sans-serif;
+        }
+
+        #app-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            display: block;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+        }
+
+        /* 浮動輸入層樣式 */
+        .overlay-input {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.05);
+            border: none;
+            color: #fff;
+            font-family: 'Noto Sans TC', sans-serif;
+            font-size: 16px;
+            padding: 8px;
+            outline: none;
+            transition: background 0.3s;
+            resize: none;
+            border-radius: 4px;
+        }
+
+        .overlay-input:focus {
+            background: rgba(255, 255, 255, 0.15);
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+        }
+
+        .overlay-select { cursor: pointer; }
+        .hidden { display: none !important; }
+
+        /* 成功訊息視窗 */
+        #success-modal {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 23, 42, 0.9);
+            display: flex; justify-content: center; align-items: center;
+            opacity: 0; pointer-events: none; transition: opacity 0.5s; z-index: 100;
+        }
+        #success-modal.active { opacity: 1; pointer-events: auto; }
+        .modal-content {
+            background: #1e293b; padding: 40px; border-radius: 12px;
+            border: 1px solid #38bdf8; text-align: center; color: white;
+            box-shadow: 0 0 30px rgba(56, 189, 248, 0.3); max-width: 400px;
+        }
+        .modal-btn {
+            margin-top: 20px; background: #38bdf8; color: #0f172a;
+            border: none; padding: 10px 24px; border-radius: 6px;
+            cursor: pointer; font-weight: bold; font-size: 16px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="app-container">
+    <canvas id="mainCanvas"></canvas>
+    <!-- 輸入框由 JS 動態生成 -->
+    
+    <div id="success-modal">
+        <div class="modal-content">
+            <h2 id="modal-title" style="margin-top:0;">報名成功！</h2>
+            <p id="modal-msg">感謝您的參與。<br>我們期待在 2025 Hello World 開發者大會見到您。</p>
+            <button class="modal-btn" onclick="location.reload()">關閉</button>
+        </div>
+    </div>
+</div>
+
+<script>
+// ********** 設定區 **********
+const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwRkwroTJPH2XL5X_qw7rUCIsE4fAuSRoHQ0a-zjbZPXtSdaZPt79jG6I4CTgN6Q8mILA/exec';
+
+const canvas = document.getElementById('mainCanvas');
+const ctx = canvas.getContext('2d');
+const container = document.getElementById('app-container');
+
+// 虛擬尺寸
+const V_WIDTH = 1200;
+const V_HEIGHT = 800;
+
+// 狀態管理
+let state = {
+    view: 'form', // 'form' or 'dashboard'
+    mouseX: 0, mouseY: 0, scale: 1, offsetX: 0, offsetY: 0,
+    isHoveringSubmit: false,
+    isSubmitting: false,
+    particles: [],
+    radioSnack: null,
+    inputs: {},
+    // 儀表板資料
+    dashboardData: [],
+    isLoadingData: false,
+    navHover: null // 'form' or 'dashboard'
+};
+
+// 配置
+const config = {
+    colors: {
+        bg: '#0f172a',
+        card: '#1e293b',
+        primary: '#38bdf8',
+        secondary: '#f472b6', // 粉色
+        accent: '#22d3ee', // 青色
+        text: '#f1f5f9',
+        textMuted: '#94a3b8',
+        border: '#334155',
+        disabled: '#64748b'
+    },
+    fonts: {
+        title: 'bold 32px "Noto Sans TC"',
+        header: 'bold 18px "Noto Sans TC"',
+        body: '16px "Noto Sans TC"',
+        mono: 'bold 24px "JetBrains Mono", monospace'
+    }
+};
+
+// 粒子系統
+class Particle {
+    constructor() { this.reset(); }
+    reset() {
+        this.x = Math.random() * V_WIDTH;
+        this.y = Math.random() * V_HEIGHT;
+        this.vx = (Math.random() - 0.5) * 0.5;
+        this.vy = (Math.random() - 0.5) * 0.5;
+        this.size = Math.random() * 2 + 1;
+        this.alpha = Math.random() * 0.5 + 0.1;
+    }
+    update() {
+        this.x += this.vx; this.y += this.vy;
+        if (this.x < 0 || this.x > V_WIDTH) this.vx *= -1;
+        if (this.y < 0 || this.y > V_HEIGHT) this.vy *= -1;
+    }
+    draw(ctx) {
+        ctx.fillStyle = `rgba(56, 189, 248, ${this.alpha})`;
+        ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill();
+    }
+}
+for (let i = 0; i < 50; i++) state.particles.push(new Particle());
+
+// 表單定義
+const inputFields = [
+    { id: 'name', type: 'text', label: '姓名', x: 650, y: 180, w: 450, h: 40 },
+    { id: 'email', type: 'email', label: '電子郵件 (Email)', x: 650, y: 270, w: 450, h: 40 },
+    { id: 'job', type: 'select', label: '職稱 (必填)', x: 650, y: 360, w: 450, h: 40, options: ['-- 請選擇您的職稱 --', '醫師', '護理師', '醫事人員', '行政人員', '其他'] },
+    { id: 'snack', type: 'radio_group', label: '是否需要茶水點心？', x: 650, y: 430, options: [{ label: '是', value: 'yes', x: 650, y: 460 }, { label: '否', value: 'no', x: 750, y: 460 }] },
+    { id: 'question', type: 'textarea', label: '會前提問', placeholder: '行政工作困難或想了解的部分？', x: 650, y: 530, w: 450, h: 100 }
+];
+const submitBtn = { x: 650, y: 680, w: 450, h: 50, text: '確認報名' };
+
+// 導覽列按鈕定義
+const navBtns = [
+    { id: 'form', text: '線上報名', x: 50, y: 750, w: 150, h: 40 },
+    { id: 'dashboard', text: '報名儀表板', x: 220, y: 750, w: 150, h: 40 }
+];
+
+const domInputs = {};
+
+function init() {
+    createDOMInputs();
+    window.addEventListener('resize', handleResize);
+    canvas.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('click', handleClick);
+    handleResize();
+    requestAnimationFrame(renderLoop);
+}
+
+function createDOMInputs() {
+    inputFields.forEach(field => {
+        if (field.type === 'radio_group') return;
+        let el;
+        if (field.type === 'select') {
+            el = document.createElement('select');
+            field.options.forEach(opt => {
+                const option = document.createElement('option');
+                option.value = opt; option.text = opt; el.appendChild(option);
+            });
+            el.className = 'overlay-input overlay-select';
+        } else if (field.type === 'textarea') {
+            el = document.createElement('textarea');
+            el.placeholder = field.placeholder || '';
+            el.className = 'overlay-input';
+        } else {
+            el = document.createElement('input'); el.type = field.type; el.className = 'overlay-input';
+        }
+        el.id = `input-${field.id}`;
+        container.appendChild(el);
+        domInputs[field.id] = el;
+    });
+}
+
+function handleResize() {
+    const scaleX = window.innerWidth / V_WIDTH;
+    const scaleY = window.innerHeight / V_HEIGHT;
+    state.scale = Math.min(scaleX, scaleY) * 0.95;
+    canvas.width = V_WIDTH * state.scale;
+    canvas.height = V_HEIGHT * state.scale;
+    state.offsetX = (window.innerWidth - canvas.width) / 2;
+    state.offsetY = (window.innerHeight - canvas.height) / 2;
+    updateDOMInputPositions();
+}
+
+function updateDOMInputPositions() {
+    inputFields.forEach(field => {
+        if (field.type === 'radio_group') return;
+        const el = domInputs[field.id];
+        if (el) {
+            if (state.view !== 'form') {
+                el.classList.add('hidden');
+                return;
+            }
+            el.classList.remove('hidden');
+            const realX = field.x * state.scale + state.offsetX;
+            const realY = field.y * state.scale + state.offsetY;
+            el.style.left = `${realX}px`;
+            el.style.top = `${realY}px`;
+            el.style.width = `${field.w * state.scale}px`;
+            el.style.height = `${field.h * state.scale}px`;
+            el.style.fontSize = `${16 * state.scale}px`;
+        }
+    });
+}
+
+function handleMouseMove(e) {
+    if (state.isSubmitting) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / state.scale;
+    const y = (e.clientY - rect.top) / state.scale;
+    state.mouseX = x; state.mouseY = y;
+
+    // 導覽列 Hover
+    state.navHover = null;
+    navBtns.forEach(btn => {
+        if (x > btn.x && x < btn.x + btn.w && y > btn.y && y < btn.y + btn.h) {
+            state.navHover = btn.id;
+        }
+    });
+
+    // 提交按鈕 Hover (只在表單頁)
+    state.isHoveringSubmit = false;
+    if (state.view === 'form' && x > submitBtn.x && x < submitBtn.x + submitBtn.w && y > submitBtn.y && y < submitBtn.y + submitBtn.h) {
+        state.isHoveringSubmit = true;
+    }
+
+    // Radio Hover (只在表單頁)
+    if (state.view === 'form') {
+        const snackField = inputFields.find(f => f.type === 'radio_group');
+        let hoveringRadio = false;
+        snackField.options.forEach(opt => {
+            if (Math.sqrt((x - opt.x)**2 + (y - opt.y)**2) < 15) hoveringRadio = true;
+        });
+        canvas.style.cursor = (state.isHoveringSubmit || state.navHover || hoveringRadio) ? 'pointer' : 'default';
+    } else {
+        canvas.style.cursor = state.navHover ? 'pointer' : 'default';
+    }
+}
+
+function handleClick(e) {
+    if (state.isSubmitting) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / state.scale;
+    const y = (e.clientY - rect.top) / state.scale;
+
+    // 導覽列點擊
+    navBtns.forEach(btn => {
+        if (x > btn.x && x < btn.x + btn.w && y > btn.y && y < btn.y + btn.h) {
+            if (state.view !== btn.id) {
+                state.view = btn.id;
+                updateDOMInputPositions(); // 隱藏或顯示輸入框
+                if (state.view === 'dashboard') {
+                    fetchDashboardData();
+                }
+            }
+        }
+    });
+
+    if (state.view === 'form') {
+        // Radio 點擊
+        const snackField = inputFields.find(f => f.type === 'radio_group');
+        snackField.options.forEach(opt => {
+            if (Math.sqrt((x - opt.x)**2 + (y - opt.y)**2) < 15) state.radioSnack = opt.value;
+        });
+
+        // 提交點擊
+        if (x > submitBtn.x && x < submitBtn.x + submitBtn.w && y > submitBtn.y && y < submitBtn.y + submitBtn.h) {
+            handleSubmit();
+        }
+    }
+}
+
+function handleSubmit() {
+    const name = domInputs['name'].value.trim();
+    const email = domInputs['email'].value.trim();
+    const job = domInputs['job'].value;
+    
+    if (!name || !email || job.includes('請選擇')) { alert('請填寫完整資訊 (姓名、Email、職稱)'); return; }
+    if (!state.radioSnack) { alert('請選擇是否需要茶水點心'); return; }
+
+    state.isSubmitting = true;
+    Object.values(domInputs).forEach(input => input.disabled = true);
+    document.body.style.cursor = 'wait';
+
+    fetch(GOOGLE_SCRIPT_URL, {
+        method: 'POST',
+        body: JSON.stringify({
+            name, email, job, snack: state.radioSnack,
+            question: domInputs['question'].value.trim()
+        }),
+        headers: { "Content-Type": "text/plain;charset=utf-8" }
+    })
+    .then(() => document.getElementById('success-modal').classList.add('active'))
+    .catch(err => alert('錯誤：' + err))
+    .finally(() => {
+        state.isSubmitting = false;
+        Object.values(domInputs).forEach(input => input.disabled = false);
+        document.body.style.cursor = 'default';
+    });
+}
+
+function fetchDashboardData() {
+    state.isLoadingData = true;
+    state.dashboardData = []; // 清空舊資料
+    
+    fetch(GOOGLE_SCRIPT_URL)
+    .then(res => res.json())
+    .then(json => {
+        if (json.result === 'success') {
+            state.dashboardData = json.data;
+        } else {
+            console.error('API Error', json);
+        }
+    })
+    .catch(err => console.error('Fetch Error', err))
+    .finally(() => state.isLoadingData = false);
+}
+
+// *** 繪圖函式 ***
+
+function renderLoop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.scale(state.scale, state.scale);
+
+    drawBackground();
+    
+    if (state.view === 'form') {
+        drawInfoPanel();
+        drawFormPanel();
+    } else {
+        drawDashboard();
+    }
+
+    drawNavigation(); // 繪製在最上層
+
+    ctx.restore();
+    requestAnimationFrame(renderLoop);
+}
+
+function roundRect(ctx, x, y, width, height, radius, fill, stroke) {
+    if (typeof radius === 'undefined') radius = 5;
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y); ctx.lineTo(x + width - radius, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+    ctx.lineTo(x + width, y + height - radius);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+    ctx.lineTo(x + radius, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+    if (stroke) ctx.stroke();
+    if (fill) ctx.fill();
+}
+
+function drawBackground() {
+    ctx.lineWidth = 0.5;
+    state.particles.forEach(p => {
+        p.update(); p.draw(ctx);
+        state.particles.forEach(p2 => {
+            const dist = Math.sqrt((p.x - p2.x)**2 + (p.y - p2.y)**2);
+            if (dist < 100) {
+                ctx.strokeStyle = `rgba(56, 189, 248, ${0.1 * (1 - dist/100)})`;
+                ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+            }
+        });
+    });
+}
+
+function drawNavigation() {
+    navBtns.forEach(btn => {
+        const isActive = state.view === btn.id;
+        const isHover = state.navHover === btn.id;
+        
+        ctx.strokeStyle = config.colors.primary;
+        ctx.fillStyle = isActive ? config.colors.primary : (isHover ? 'rgba(56, 189, 248, 0.2)' : config.colors.card);
+        ctx.lineWidth = 2;
+        
+        roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 5, true, true);
+        
+        ctx.fillStyle = isActive ? config.colors.bg : config.colors.text;
+        ctx.font = 'bold 16px "Noto Sans TC"';
+        ctx.textAlign = 'center';
+        ctx.fillText(btn.text, btn.x + btn.w/2, btn.y + 26);
+        ctx.textAlign = 'start';
+    });
+}
+
+function drawInfoPanel() {
+    const pX = 50, pY = 50, pW = 500, pH = 680;
+    ctx.fillStyle = config.colors.card; ctx.strokeStyle = config.colors.primary; ctx.lineWidth = 2;
+    ctx.shadowColor = config.colors.primary; ctx.shadowBlur = 15;
+    roundRect(ctx, pX, pY, pW, pH, 10, true, true);
+    ctx.shadowBlur = 0;
+    
+    ctx.fillStyle = config.colors.primary; ctx.fillRect(pX+20, pY+80, pW-40, 2);
+    ctx.fillStyle = config.colors.text; ctx.font = config.fonts.title; ctx.fillText('敏捷思維導入教學行政', pX+30, pY+60);
+    ctx.fillStyle = config.colors.textMuted; ctx.font = '16px "Noto Sans TC"'; ctx.fillText('Hello World 2025 開發者大會心得分享', pX+30, pY+110);
+    
+    // 內容省略細節，保持與原版一致
+    let curY = pY + 180;
+    const drawL = (t,y) => { ctx.fillStyle = config.colors.primary; ctx.font = config.fonts.header; ctx.fillText(t, pX+30, y); };
+    const drawC = (t,y) => { ctx.fillStyle = '#cbd5e1'; ctx.font = config.fonts.body; ctx.fillText(t, pX+30, y); return y + 25; };
+    
+    drawL('活動目的', curY); curY+=30;
+    ctx.fillStyle = '#cbd5e1'; ctx.font = config.fonts.body;
+    ctx.fillText('分享「敏捷開發」核心精神，應用於日常行政、', pX+30, curY); curY+=25;
+    ctx.fillText('專案管理以提升效率。', pX+30, curY); curY+=50;
+    
+    drawL('日期與時間', curY); curY+=30; drawC('2025 年 11 月 30 日 (日)', curY); curY+=25; drawC('14:00 - 17:00', curY); curY+=50;
+    drawL('地點', curY); curY+=30; drawC('第五醫療大樓 5F 552 會議室', curY);
+}
+
+function drawFormPanel() {
+    const fX = 600, fY = 50, fW = 550, fH = 680;
+    ctx.fillStyle = config.colors.primary; ctx.font = 'bold 28px "Noto Sans TC"'; ctx.fillText('線上報名', fX+50, fY+60);
+    ctx.fillStyle = config.colors.textMuted; ctx.font = '14px "Noto Sans TC"'; ctx.fillText('請填寫以下資訊', fX+50, fY+90);
+    
+    inputFields.forEach(field => {
+        ctx.fillStyle = config.colors.text; ctx.font = config.fonts.body; ctx.fillText(field.label, field.x, field.y-10);
+        if (field.type === 'radio_group') {
+            field.options.forEach(opt => {
+                ctx.beginPath(); ctx.arc(opt.x, opt.y, 8, 0, Math.PI*2);
+                ctx.strokeStyle = config.colors.primary; ctx.lineWidth = 2; ctx.stroke();
+                ctx.fillStyle = config.colors.text; ctx.fillText(opt.label, opt.x+20, opt.y+5);
+                if (state.radioSnack === opt.value) {
+                    ctx.beginPath(); ctx.arc(opt.x, opt.y, 4, 0, Math.PI*2); ctx.fillStyle = config.colors.primary; ctx.fill();
+                }
+            });
+        } else {
+            ctx.strokeStyle = config.colors.border; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(field.x, field.y+field.h); ctx.lineTo(field.x+field.w, field.y+field.h); ctx.stroke();
+            // 裝飾角
+            ctx.strokeStyle = config.colors.primary; ctx.beginPath();
+            ctx.moveTo(field.x, field.y+field.h-5); ctx.lineTo(field.x, field.y+field.h); ctx.lineTo(field.x+5, field.y+field.h);
+            ctx.moveTo(field.x+field.w-5, field.y+field.h); ctx.lineTo(field.x+field.w, field.y+field.h); ctx.lineTo(field.x+field.w, field.y+field.h-5);
+            ctx.stroke();
+        }
+    });
+    
+    // 按鈕
+    const btn = submitBtn;
+    const isHover = state.isHoveringSubmit;
+    const isSub = state.isSubmitting;
+    const color = isSub ? config.colors.disabled : config.colors.primary;
+    
+    ctx.strokeStyle = color; ctx.fillStyle = (isHover && !isSub) ? color : 'transparent';
+    if(isHover && !isSub) ctx.shadowColor = color, ctx.shadowBlur = 20;
+    roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 5, isHover && !isSub, true);
+    ctx.shadowBlur = 0;
+    
+    ctx.fillStyle = (isHover && !isSub) ? config.colors.bg : color;
+    ctx.font = 'bold 18px "Noto Sans TC"'; ctx.textAlign = 'center';
+    ctx.fillText(isSub ? '傳送中...' : btn.text, btn.x+btn.w/2, btn.y+32);
+    ctx.textAlign = 'start';
+}
+
+// *** 儀表板繪製 ***
+function drawDashboard() {
+    const dX = 50, dY = 50, dW = 1100, dH = 680;
+    
+    // 外框背景
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.8)'; ctx.strokeStyle = config.colors.primary; ctx.lineWidth = 2;
+    ctx.shadowColor = config.colors.primary; ctx.shadowBlur = 10;
+    roundRect(ctx, dX, dY, dW, dH, 10, true, true);
+    ctx.shadowBlur = 0;
+
+    if (state.isLoadingData) {
+        ctx.fillStyle = config.colors.primary;
+        ctx.font = '24px "Noto Sans TC"';
+        ctx.textAlign = 'center';
+        ctx.fillText('資料讀取中...', V_WIDTH/2, V_HEIGHT/2);
+        ctx.textAlign = 'start';
+        return;
+    }
+
+    const data = state.dashboardData;
+    const total = data.length;
+
+    // 標題
+    ctx.fillStyle = config.colors.text; ctx.font = 'bold 28px "Noto Sans TC"';
+    ctx.fillText('報名現況儀表板', dX+40, dY+50);
+    ctx.font = '14px "Noto Sans TC"'; ctx.fillStyle = config.colors.textMuted;
+    ctx.fillText(`資料最後更新: ${new Date().toLocaleTimeString()}`, dX+40, dY+80);
+
+    // 1. KPI 卡片：總報名人數
+    const kpiX = dX + 40, kpiY = dY + 120, kpiW = 250, kpiH = 120;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.1)'; ctx.strokeStyle = config.colors.primary;
+    roundRect(ctx, kpiX, kpiY, kpiW, kpiH, 8, true, true);
+    ctx.fillStyle = config.colors.primary; ctx.font = '20px "Noto Sans TC"';
+    ctx.fillText('總報名人數', kpiX + 20, kpiY + 40);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 48px "JetBrains Mono"';
+    ctx.fillText(total, kpiX + 20, kpiY + 90);
+
+    // 2. 圓餅圖：茶點需求
+    const yesCount = data.filter(d => d.snack === '是' || d.snack === 'yes').length;
+    const noCount = total - yesCount;
+    drawPieChart(dX + 350, dY + 200, 80, [yesCount, noCount], ['需要茶點', '不需要'], [config.colors.secondary, config.colors.disabled]);
+
+    // 3. 長條圖：職稱分佈
+    const jobs = {};
+    data.forEach(d => { jobs[d.job] = (jobs[d.job] || 0) + 1; });
+    drawBarChart(dX + 600, dY + 120, 450, 200, jobs);
+
+    // 4. 最新報名列表
+    const listY = dY + 380;
+    ctx.fillStyle = config.colors.text; ctx.font = 'bold 18px "Noto Sans TC"';
+    ctx.fillText('最新報名人員', dX + 40, listY);
+    
+    ctx.font = '16px "Noto Sans TC"'; ctx.fillStyle = config.colors.textMuted;
+    let tableY = listY + 40;
+    // 表頭
+    ctx.fillText('姓名', dX+40, tableY);
+    ctx.fillText('職稱', dX+200, tableY);
+    ctx.fillText('提問摘要', dX+400, tableY);
+    ctx.beginPath(); ctx.moveTo(dX+40, tableY+10); ctx.lineTo(dX+1060, tableY+10); ctx.stroke();
+    
+    // 列表內容 (取最後 5 筆)
+    const recent = data.slice().reverse().slice(0, 5);
+    tableY += 40;
+    recent.forEach(r => {
+        ctx.fillStyle = config.colors.text;
+        ctx.fillText(r.name, dX+40, tableY);
+        ctx.fillText(r.job, dX+200, tableY);
+        let q = r.question ? r.question.substring(0, 30) + (r.question.length>30?'...':'') : '-';
+        ctx.fillText(q, dX+400, tableY);
+        tableY += 35;
+    });
+}
+
+function drawPieChart(cx, cy, r, values, labels, colors) {
+    let total = values.reduce((a,b)=>a+b, 0);
+    if(total === 0) return;
+    let startAngle = 0;
+    
+    values.forEach((v, i) => {
+        let sliceAngle = (v / total) * 2 * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, startAngle, startAngle + sliceAngle);
+        ctx.fillStyle = colors[i];
+        ctx.fill();
+        startAngle += sliceAngle;
+        
+        // Legend
+        ctx.fillStyle = colors[i];
+        ctx.fillRect(cx + r + 20, cy - r + (i*30), 15, 15);
+        ctx.fillStyle = config.colors.text;
+        ctx.font = '14px "Noto Sans TC"';
+        ctx.fillText(`${labels[i]} (${v})`, cx + r + 45, cy - r + (i*30) + 12);
+    });
+}
+
+function drawBarChart(x, y, w, h, dataObj) {
+    const keys = Object.keys(dataObj);
+    const maxVal = Math.max(...Object.values(dataObj), 1);
+    const barH = 20;
+    const gap = 15;
+    
+    ctx.fillStyle = config.colors.text; ctx.font = 'bold 18px "Noto Sans TC"';
+    ctx.fillText('職稱統計', x, y);
+    
+    let curY = y + 40;
+    keys.forEach(key => {
+        const val = dataObj[key];
+        const barW = (val / maxVal) * (w - 150);
+        
+        // Label
+        ctx.fillStyle = config.colors.textMuted; ctx.font = '14px "Noto Sans TC"';
+        ctx.fillText(key, x, curY + 15);
+        
+        // Bar
+        ctx.fillStyle = config.colors.accent;
+        ctx.fillRect(x + 100, curY, barW, barH);
+        
+        // Value
+        ctx.fillStyle = '#fff';
+        ctx.fillText(val, x + 100 + barW + 10, curY + 15);
+        
+        curY += barH + gap;
+    });
+}
+
+window.onload = init;
+</script>
+</body>
+</html>
